@@ -1,10 +1,12 @@
 from typing import List,Any,Dict
+import os
 
 from GDesigner.graph.node import Node
 from GDesigner.agents.agent_registry import AgentRegistry
 from GDesigner.llm.llm_registry import LLMRegistry
 from GDesigner.prompt.prompt_set_registry import PromptSetRegistry
 from GDesigner.tools.coding.python_executor import PyExecutor
+from GDesigner.utils.trace_logger import write_trace
 
 @AgentRegistry.register('CodeWriting')
 class CodeWriting(Node):
@@ -14,6 +16,7 @@ class CodeWriting(Node):
         self.prompt_set = PromptSetRegistry.get(domain)
         self.role = self.prompt_set.get_role() if role is None else role
         self.constraint = self.prompt_set.get_constraint(self.role) 
+        self.temperature = float(os.getenv("GDESIGNER_AGENT_TEMPERATURE", "0.2"))
         
     def _process_inputs(self, raw_inputs:Dict[str,str], spatial_info:Dict[str,Dict], temporal_info:Dict[str,Dict], **kwargs)->List[Any]:
         """ To be overriden by the descendant class """
@@ -65,7 +68,8 @@ class CodeWriting(Node):
         self.internal_tests = self.extract_example(input)
         system_prompt, user_prompt = self._process_inputs(input, spatial_info, temporal_info)
         message = [{'role':'system','content':system_prompt},{'role':'user','content':user_prompt}]
-        response = self.llm.gen(message)
+        response = self.llm.gen(message, temperature=self.temperature)
+        self._trace_llm_call(input, system_prompt, user_prompt, response)
         return response
 
     async def _async_execute(self, input:Dict[str,str],  spatial_info:Dict[str,Any], temporal_info:Dict[str,Any],**kwargs):
@@ -78,8 +82,24 @@ class CodeWriting(Node):
         if system_prompt == "is_solved":
             return user_prompt
         message = [{'role':'system','content':system_prompt},{'role':'user','content':user_prompt}]
-        response = await self.llm.agen(message)
+        response = await self.llm.agen(message, temperature=self.temperature)
+        self._trace_llm_call(input, system_prompt, user_prompt, response)
         print(f"################system prompt:{system_prompt}")
         print(f"################user prompt:{user_prompt}")
         print(f"################response:{response}")
         return response
+
+    def _trace_llm_call(self, input:Dict[str,str], system_prompt:str, user_prompt:str, response:Any):
+        context = self.trace_context_provider() if self.trace_context_provider is not None else {}
+        write_trace({
+            "event": "llm_call",
+            **context,
+            "node_id": self.id,
+            "agent_name": self.agent_name,
+            "role": self.role,
+            "temperature": self.temperature,
+            "task": input.get("task") if isinstance(input, dict) else input,
+            "system_prompt": system_prompt,
+            "user_prompt": user_prompt,
+            "response": response,
+        })

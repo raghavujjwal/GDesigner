@@ -5,12 +5,15 @@ import yaml
 import json
 import time
 import asyncio
+import math
 from pathlib import Path
 import torch
 import copy
 from typing import List,Union,Literal
 import random
-sys.path.append(os.path.abspath(os.path.join(os.path.dirname(__file__), '..')))
+REPO_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), '..'))
+if REPO_ROOT not in sys.path:
+    sys.path.insert(0, REPO_ROOT)
 sys.stdout.reconfigure(encoding='utf-8')
 
 from GDesigner.graph.graph import Graph
@@ -40,6 +43,8 @@ def parse_args():
     parser = argparse.ArgumentParser(description="GDesigner Experiments on HumanEval")
     parser.add_argument("--dataset_json", type=str, default="datasets/humaneval/humaneval-py.jsonl")
     parser.add_argument("--result_file", type=str, default=None)
+    parser.add_argument("--limit", type=int, default=None, help="Optional number of examples to run.")
+    parser.add_argument("--max_batches", type=int, default=None, help="Optional number of batches to run.")
     parser.add_argument("--llm_name", type=str, default="gpt-4-1106-preview")
     parser.add_argument('--mode', type=str, default='FullConnected',
                         choices=['DirectAnswer', 'FullConnected', 'Random', 'Chain','Debate','Layered','Star'],
@@ -71,11 +76,18 @@ async def main():
     args = parse_args()
     result_file = None
     dataset = JSONLReader.parse_file(args.dataset_json)
+    if args.limit is not None:
+        dataset = dataset[:args.limit]
     current_time = Time.instance().value or time.strftime("%Y-%m-%d-%H-%M-%S", time.localtime())
     Time.instance().value = current_time
-    result_dir = Path(f"{GDesigner_ROOT}/result/eval")
-    result_dir.mkdir(parents=True, exist_ok=True)
-    result_file = result_dir / f"{args.llm_name}_{current_time}.json"
+    if args.result_file:
+        result_file = Path(args.result_file)
+        result_file.parent.mkdir(parents=True, exist_ok=True)
+    else:
+        result_dir = Path(f"{GDesigner_ROOT}/result/eval")
+        result_dir.mkdir(parents=True, exist_ok=True)
+        safe_llm_name = args.llm_name.replace("/", "_").replace(":", "_")
+        result_file = result_dir / f"{safe_llm_name}_{current_time}.json"
     
     agent_names = [name for name,num in zip(args.agent_names,args.agent_nums) for _ in range(num)]
     decision_method = args.decision_method
@@ -90,7 +102,9 @@ async def main():
     graph.gcn.train()
     optimizer = torch.optim.Adam(graph.gcn.parameters(), lr=args.lr)    
     
-    num_batches = int(len(dataset)/args.batch_size)
+    num_batches = math.ceil(len(dataset)/args.batch_size)
+    if args.max_batches is not None:
+        num_batches = min(num_batches, args.max_batches)
     total_solved, total_executed = (0, 0)
     for i_batch in range(num_batches):
         print(f"Batch {i_batch}",80*'-')

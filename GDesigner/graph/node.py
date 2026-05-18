@@ -3,6 +3,9 @@ from typing import List, Any, Optional,Dict
 from abc import ABC, abstractmethod
 import warnings
 import asyncio
+from typing import Callable
+
+from GDesigner.utils.trace_logger import write_trace
 
 
 class Node(ABC):
@@ -61,7 +64,10 @@ class Node(ABC):
         self.outputs: List[Any] = []
         self.raw_inputs: List[Any] = []
         self.role = ""
-        self.last_memory: Dict[str,List[Any]] = {'inputs':[],'outputs':[],'raw_inputs':[]}        
+        self.last_memory: Dict[str,List[Any]] = {'inputs':[],'outputs':[],'raw_inputs':[]}
+        self.dialogue_history: List[List[Any]] = []
+        self.execution_count = 0
+        self.trace_context_provider: Optional[Callable[[], Dict[str, Any]]] = None
 
     @property
     def node_name(self):
@@ -122,7 +128,11 @@ class Node(ABC):
                     continue
                 else:
                     predecessor_output = predecessor_outputs
-                spatial_info[predecessor.id] = {"role":predecessor.role,"output":predecessor_output}
+                spatial_info[predecessor.id] = {
+                    "role": predecessor.role,
+                    "output": predecessor_output,
+                    "history": predecessor.dialogue_history,
+                }
 
         return spatial_info
 
@@ -151,6 +161,9 @@ class Node(ABC):
             if not isinstance(result, list):
                 result = [result]
             self.outputs.extend(result)
+        self.dialogue_history.append(list(self.outputs))
+        self.execution_count += 1
+        self._write_trace(input, spatial_info, temporal_info)
         return self.outputs
 
 
@@ -165,7 +178,39 @@ class Node(ABC):
             if not isinstance(result, list):
                 result = [result]
             self.outputs.extend(result)
+        self.dialogue_history.append(list(self.outputs))
+        self.execution_count += 1
+        self._write_trace(input, spatial_info, temporal_info)
         return self.outputs
+
+    def _write_trace(self, input:Any, spatial_info:Dict[str,Any], temporal_info:Dict[str,Any]):
+        context = self.trace_context_provider() if self.trace_context_provider is not None else {}
+        write_trace({
+            "event": "node_output",
+            **context,
+            "node_id": self.id,
+            "agent_name": self.agent_name,
+            "role": self.role,
+            "node_execution_count": self.execution_count,
+            "task": input.get("task") if isinstance(input, dict) else input,
+            "outputs": self.outputs,
+            "spatial_predecessors": [
+                {
+                    "node_id": node_id,
+                    "role": info.get("role"),
+                    "output": info.get("output"),
+                }
+                for node_id, info in spatial_info.items()
+            ],
+            "temporal_predecessors": [
+                {
+                    "node_id": node_id,
+                    "role": info.get("role"),
+                    "output": info.get("output"),
+                }
+                for node_id, info in temporal_info.items()
+            ],
+        })
                
     @abstractmethod
     def _execute(self, input:List[Any], spatial_info:Dict[str,Any], temporal_info:Dict[str,Any], **kwargs):

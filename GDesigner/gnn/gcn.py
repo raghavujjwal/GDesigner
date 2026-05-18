@@ -1,12 +1,38 @@
 import torch
 import torch.nn.functional as F
-from torch_geometric.nn import GCNConv
+
+try:
+    from torch_geometric.nn import GCNConv
+except Exception:
+    GCNConv = None
+
+
+class SimpleGCNConv(torch.nn.Module):
+    def __init__(self, in_channels, out_channels):
+        super().__init__()
+        self.linear = torch.nn.Linear(in_channels, out_channels)
+
+    def reset_parameters(self):
+        self.linear.reset_parameters()
+
+    def forward(self, x, edge_index):
+        num_nodes = x.size(0)
+        device = x.device
+        adjacency = torch.eye(num_nodes, device=device, dtype=x.dtype)
+        if edge_index.numel():
+            rows, cols = edge_index.to(device)
+            adjacency[rows, cols] = 1.0
+        degree = adjacency.sum(dim=1).clamp(min=1.0)
+        norm = degree.pow(-0.5)
+        adjacency = norm[:, None] * adjacency * norm[None, :]
+        return self.linear(adjacency @ x)
 
 class GCN(torch.nn.Module):
     def __init__(self, in_channels, hidden_channels, out_channels):
         super().__init__()
-        self.conv1 = GCNConv(in_channels, hidden_channels)
-        self.conv2 = GCNConv(hidden_channels, out_channels)
+        conv_cls = GCNConv or SimpleGCNConv
+        self.conv1 = conv_cls(in_channels, hidden_channels)
+        self.conv2 = conv_cls(hidden_channels, out_channels)
 
     def reset_parameters(self):
         self.conv1.reset_parameters()

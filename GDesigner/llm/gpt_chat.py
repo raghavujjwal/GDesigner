@@ -1,47 +1,73 @@
-import aiohttp
 from typing import List, Union, Optional
 from tenacity import retry, wait_random_exponential, stop_after_attempt
-from typing import Dict, Any
 from dotenv import load_dotenv
 import os
+from openai import AsyncOpenAI, OpenAI
 
 from GDesigner.llm.format import Message
 from GDesigner.llm.price import cost_count
 from GDesigner.llm.llm import LLM
 from GDesigner.llm.llm_registry import LLMRegistry
 
-
-OPENAI_API_KEYS = ['']
-BASE_URL = ''
-
 load_dotenv()
-MINE_BASE_URL = os.getenv('BASE_URL')
-MINE_API_KEYS = os.getenv('API_KEY')
+OPENAI_BASE_URL = os.getenv('BASE_URL') or os.getenv('OPENAI_BASE_URL')
+OPENAI_API_KEY = os.getenv('OPENAI_API_KEY') or os.getenv('API_KEY')
+
+_sync_client = OpenAI(api_key=OPENAI_API_KEY, base_url=OPENAI_BASE_URL)
+_async_client = AsyncOpenAI(api_key=OPENAI_API_KEY, base_url=OPENAI_BASE_URL)
+
+
+def _normalize_messages(messages: List[Message] | str):
+    if isinstance(messages, str):
+        return [{"role": "user", "content": messages}]
+    normalized = []
+    for message in messages:
+        if isinstance(message, dict):
+            normalized.append(message)
+        else:
+            normalized.append({"role": message.role, "content": message.content})
+    return normalized
+
+
+def _collect_text(response):
+    outputs = []
+    for choice in response.choices:
+        message = choice.message
+        if message is None or message.content is None:
+            outputs.append("")
+        elif isinstance(message.content, str):
+            outputs.append(message.content)
+        else:
+            text_parts = []
+            for item in message.content:
+                text = getattr(item, "text", None)
+                if text:
+                    text_parts.append(text)
+            outputs.append("".join(text_parts))
+    return outputs
 
 
 @retry(wait=wait_random_exponential(max=100), stop=stop_after_attempt(3))
 async def achat(
     model: str,
-    msg: List[Dict],):
-    request_url = MINE_BASE_URL
-    authorization_key = MINE_API_KEYS
-    headers = {
-        'Content-Type': 'application/json',
-        'authorization': authorization_key
-    }
-    data = {
-        "name": model,
-        "inputs": {
-            "stream": False,
-            "msg": repr(msg),
-        }
-    }
-    async with aiohttp.ClientSession() as session:
-        async with session.post(request_url, headers=headers ,json=data) as response:
-            response_data = await response.json()
-            prompt = "".join([item['content'] for item in msg])
-            cost_count(prompt,response_data['data'],model)
-            return response_data['data']
+    msg: List[Message] | str,
+    max_tokens: int,
+    temperature: float,
+    num_comps: int,
+):
+    messages = _normalize_messages(msg)
+    response = await _async_client.chat.completions.create(
+        model=model,
+        messages=messages,
+        max_tokens=max_tokens,
+        temperature=temperature,
+        n=num_comps,
+    )
+    outputs = _collect_text(response)
+    prompt = "".join(item["content"] for item in messages)
+    completion = "".join(outputs)
+    cost_count(prompt, completion, model)
+    return outputs if num_comps > 1 else outputs[0]
 
 @LLMRegistry.register('GPTChat')
 class GPTChat(LLM):
@@ -64,9 +90,7 @@ class GPTChat(LLM):
         if num_comps is None:
             num_comps = self.DEFUALT_NUM_COMPLETIONS
         
-        if isinstance(messages, str):
-            messages = [Message(role="user", content=messages)]
-        return await achat(self.model_name,messages)
+        return await achat(self.model_name, messages, max_tokens, temperature, num_comps)
     
     def gen(
         self,
@@ -75,4 +99,23 @@ class GPTChat(LLM):
         temperature: Optional[float] = None,
         num_comps: Optional[int] = None,
     ) -> Union[List[str], str]:
-        pass
+        if max_tokens is None:
+            max_tokens = self.DEFAULT_MAX_TOKENS
+        if temperature is None:
+            temperature = self.DEFAULT_TEMPERATURE
+        if num_comps is None:
+            num_comps = self.DEFUALT_NUM_COMPLETIONS
+
+        messages = _normalize_messages(messages)
+        response = _sync_client.chat.completions.create(
+            model=self.model_name,
+            messages=messages,
+            max_tokens=max_tokens,
+            temperature=temperature,
+            n=num_comps,
+        )
+        outputs = _collect_text(response)
+        prompt = "".join(item["content"] for item in messages)
+        completion = "".join(outputs)
+        cost_count(prompt, completion, self.model_name)
+        return outputs if num_comps > 1 else outputs[0]

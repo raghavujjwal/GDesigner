@@ -1,10 +1,12 @@
 from typing import List,Any,Dict
+import os
 
 from GDesigner.graph.node import Node
 from GDesigner.agents.agent_registry import AgentRegistry
 from GDesigner.llm.llm_registry import LLMRegistry
 from GDesigner.prompt.prompt_set_registry import PromptSetRegistry
 from GDesigner.tools.coding.python_executor import PyExecutor
+from GDesigner.utils.trace_logger import write_trace
 
 @AgentRegistry.register('FinalWriteCode')
 class FinalWriteCode(Node):
@@ -12,6 +14,7 @@ class FinalWriteCode(Node):
         super().__init__(id, "FinalWriteCode" ,domain, llm_name)
         self.llm = LLMRegistry.get(llm_name)
         self.prompt_set = PromptSetRegistry.get(domain)
+        self.temperature = float(os.getenv("GDESIGNER_AGENT_TEMPERATURE", "0.2"))
 
     def extract_example(self, prompt: str) -> list:
         prompt = prompt['task']
@@ -36,13 +39,22 @@ class FinalWriteCode(Node):
         system_prompt = f"{self.role}.\n {self.constraint}"
         spatial_str = ""
         for id, info in spatial_info.items():
+            history = info.get("history", [])
+            history_str = ""
+            if history:
+                rounds = []
+                for round_idx, outputs in enumerate(history, start=1):
+                    if outputs:
+                        rounds.append(f"Round {round_idx}: {outputs[-1]}")
+                if rounds:
+                    history_str = "\n\nDialogue history:\n" + "\n".join(rounds)
             if info['output'].startswith("```python") and info['output'].endswith("```"):  # is python code
                 self.internal_tests = self.extract_example(raw_inputs)
                 output = info['output'].lstrip("```python\n").rstrip("\n```")
                 is_solved, feedback, state = PyExecutor().execute(output, self.internal_tests, timeout=10)
-                spatial_str += f"Agent {id} as a {info['role']}:\n\nThe code written by the agent is:\n\n{info['output']}\n\n Whether it passes internal testing? {is_solved}.\n\nThe feedback is:\n\n {feedback}.\n\n"
+                spatial_str += f"Agent {id} as a {info['role']}:\n\nThe code written by the agent is:\n\n{info['output']}\n\n Whether it passes internal testing? {is_solved}.\n\nThe feedback is:\n\n {feedback}.{history_str}\n\n"
             else:
-                spatial_str += f"Agent {id} as a {info['role']} provides the following info: {info['output']}\n\n"
+                spatial_str += f"Agent {id} as a {info['role']} provides the following info: {info['output']}{history_str}\n\n"
         user_prompt = f"The task is:\n\n{raw_inputs['task']}.\n At the same time, the outputs and feedbacks of other agents are as follows:\n\n{spatial_str}\n\n"
         return system_prompt, user_prompt
                 
@@ -52,7 +64,8 @@ class FinalWriteCode(Node):
   
         system_prompt, user_prompt = self._process_inputs(input, spatial_info, temporal_info)
         message = [{'role':'system','content':system_prompt},{'role':'user','content':user_prompt}]
-        response = self.llm.gen(message)
+        response = self.llm.gen(message, temperature=self.temperature)
+        self._trace_llm_call(input, system_prompt, user_prompt, response)
         return response
     
     async def _async_execute(self, input:Dict[str,str],  spatial_info:Dict[str,Any], temporal_info:Dict[str,Any],**kwargs):
@@ -61,8 +74,24 @@ class FinalWriteCode(Node):
   
         system_prompt, user_prompt = self._process_inputs(input, spatial_info, temporal_info)
         message = [{'role':'system','content':system_prompt},{'role':'user','content':user_prompt}]
-        response = await self.llm.agen(message)
+        response = await self.llm.agen(message, temperature=self.temperature)
+        self._trace_llm_call(input, system_prompt, user_prompt, response)
         return response
+
+    def _trace_llm_call(self, input:Dict[str,str], system_prompt:str, user_prompt:str, response:Any):
+        context = self.trace_context_provider() if self.trace_context_provider is not None else {}
+        write_trace({
+            "event": "llm_call",
+            **context,
+            "node_id": self.id,
+            "agent_name": self.agent_name,
+            "role": self.role,
+            "temperature": self.temperature,
+            "task": input.get("task") if isinstance(input, dict) else input,
+            "system_prompt": system_prompt,
+            "user_prompt": user_prompt,
+            "response": response,
+        })
 
 
 @AgentRegistry.register('FinalRefer')

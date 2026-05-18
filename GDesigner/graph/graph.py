@@ -10,7 +10,14 @@ from GDesigner.agents.agent_registry import AgentRegistry
 from GDesigner.prompt.prompt_set_registry import PromptSetRegistry
 from GDesigner.llm.profile_embedding import get_sentence_embedding
 from GDesigner.gnn.gcn import GCN,MLP
-from torch_geometric.utils import dense_to_sparse
+from GDesigner.utils.trace_logger import write_trace
+try:
+    from torch_geometric.utils import dense_to_sparse
+except Exception:
+    def dense_to_sparse(tensor):
+        edge_index = tensor.nonzero(as_tuple=False).t().contiguous()
+        edge_weight = tensor[edge_index[0], edge_index[1]] if edge_index.numel() else tensor.new_empty((0,))
+        return edge_index, edge_weight
 
 class Graph(ABC):
     """
@@ -46,6 +53,7 @@ class Graph(ABC):
                 initial_temporal_probability: float = 0.5,
                 fixed_temporal_masks:List[List[int]] = None,
                 node_kwargs:List[Dict] = None,
+                trace_context:Dict = None,
                 ):
         
         if fixed_spatial_masks is None:
@@ -68,6 +76,7 @@ class Graph(ABC):
         self.potential_spatial_edges:List[List[str, str]] = []
         self.potential_temporal_edges:List[List[str,str]] = []
         self.node_kwargs = node_kwargs if node_kwargs is not None else [{} for _ in agent_names]
+        self.trace_context = trace_context or {}
         
         self.init_nodes() # add nodes to the self.nodes
         self.init_potential_edges() # add potential edges to the self.potential_spatial/temporal_edges
@@ -169,6 +178,7 @@ class Graph(ABC):
         while node_id in self.nodes:
             node_id = shortuuid.ShortUUID().random(length=4)
         node.id = node_id
+        node.trace_context_provider = lambda node=node: self.trace_context
         self.nodes[node_id] = node
         return node
     
@@ -237,6 +247,20 @@ class Graph(ABC):
                 else:
                     log_probs.append(torch.log(1 - edge_prob))
                     
+        write_trace({
+            "event": "spatial_graph",
+            **self.trace_context,
+            "adjacency": self.spatial_adj_matrix.tolist(),
+            "edges": [
+                {
+                    "from_node": src,
+                    "to_node": dst,
+                }
+                for src, node in self.nodes.items()
+                for dst, other in self.nodes.items()
+                if other in node.spatial_successors
+            ],
+        })
         return torch.sum(torch.stack(log_probs))
     
     def construct_temporal_connection(self, round:int = 0, temperature: float = 1.0, threshold: float = None,):  # temperature must >= 1.0
@@ -299,6 +323,7 @@ class Graph(ABC):
             self.update_memory()
             
         self.connect_decision_node()
+        self.decision_node.trace_context_provider = lambda: self.trace_context
         self.decision_node.execute(inputs)
         final_answers = self.decision_node.outputs
         if len(final_answers) == 0:
@@ -345,6 +370,7 @@ class Graph(ABC):
             self.update_memory()
             
         self.connect_decision_node()
+        self.decision_node.trace_context_provider = lambda: self.trace_context
         await self.decision_node.async_execute(input)
         final_answers = self.decision_node.outputs
         if len(final_answers) == 0:
@@ -390,6 +416,8 @@ class Graph(ABC):
 def min_max_norm(tensor:torch.Tensor):
     min_val = tensor.min()
     max_val = tensor.max()
+    if torch.isclose(max_val, min_val):
+        return torch.zeros_like(tensor)
     normalized_0_to_1 = (tensor - min_val) / (max_val - min_val)
     normalized_minus1_to_1 = normalized_0_to_1 * 2 - 1
     return normalized_minus1_to_1

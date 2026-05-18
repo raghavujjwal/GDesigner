@@ -1,0 +1,14 @@
+accelerate
+aiohttp
+class-registry
+func-timeout
+jsonlines
+numpy
+python-dotenv
+PyYAML
+safetensors
+sentence-transformers
+sentencepiece
+shortuuid
+tenacity
+transformers>=4.44.0

@@ -73,7 +73,7 @@ ROLE_CONNECTION = [('Project Manager','Algorithm Designer'),
                    ('Bug Fixer','Programming Expert'),
                    ('Test Analyst','Programming Expert'),
                    ('Algorithm Designer','Test Analyst'),
-                   ('Project Manager','Promgramming Expert')]
+                   ('Project Manager','Programming Expert')]
 
 @PromptSetRegistry.register('humaneval')
 class HumanEvalPromptSet(PromptSet):
