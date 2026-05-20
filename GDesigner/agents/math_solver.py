@@ -6,6 +6,7 @@ from GDesigner.llm.llm_registry import LLMRegistry
 from GDesigner.prompt.prompt_set_registry import PromptSetRegistry
 from GDesigner.tools.coding.python_executor import execute_code_get_return
 from datasets.gsm8k_dataset import gsm_get_predict
+from GDesigner.utils.trace_logger import write_trace
 
 @AgentRegistry.register('MathSolver')
 class MathSolver(Node):
@@ -45,6 +46,7 @@ class MathSolver(Node):
         system_prompt, user_prompt = self._process_inputs(input, spatial_info, temporal_info)
         message = [{'role':'system','content':system_prompt},{'role':'user','content':user_prompt}]
         response = self.llm.gen(message)
+        self._trace_llm_call(input, system_prompt, user_prompt, response)
         return response
 
     async def _async_execute(self, input:Dict[str,str],  spatial_info:Dict[str,Any], temporal_info:Dict[str,Any],**kwargs):
@@ -57,7 +59,22 @@ class MathSolver(Node):
         if self.role == "Programming Expert":
             answer = execute_code_get_return(response.lstrip("```python\n").rstrip("\n```"))
             response += f"\nthe answer is {answer}"
+        self._trace_llm_call(input, system_prompt, user_prompt, response)
         print(f"#################system_prompt:{system_prompt}")
         print(f"#################user_prompt:{user_prompt}")
         print(f"#################response:{response}")
         return response
+
+    def _trace_llm_call(self, input:Dict[str,str], system_prompt:str, user_prompt:str, response:Any):
+        context = self.trace_context_provider() if self.trace_context_provider is not None else {}
+        write_trace({
+            "event": "llm_call",
+            **context,
+            "node_id": self.id,
+            "agent_name": self.agent_name,
+            "role": self.role,
+            "task": input.get("task") if isinstance(input, dict) else input,
+            "system_prompt": system_prompt,
+            "user_prompt": user_prompt,
+            "response": response,
+        })
