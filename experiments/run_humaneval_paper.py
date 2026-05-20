@@ -18,7 +18,6 @@ if REPO_ROOT not in sys.path:
 sys.stdout.reconfigure(encoding="utf-8")
 
 # Explicit imports register the HumanEval agents/prompts without pulling in optional tool stacks.
-import GDesigner.llm.gpt_chat  # noqa: F401
 import GDesigner.llm.hf_chat  # noqa: F401
 import GDesigner.prompt.humaneval_prompt_set  # noqa: F401
 import GDesigner.agents.code_writing  # noqa: F401

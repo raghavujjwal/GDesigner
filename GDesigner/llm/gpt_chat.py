@@ -13,8 +13,22 @@ load_dotenv()
 OPENAI_BASE_URL = os.getenv('BASE_URL') or os.getenv('OPENAI_BASE_URL')
 OPENAI_API_KEY = os.getenv('OPENAI_API_KEY') or os.getenv('API_KEY')
 
-_sync_client = OpenAI(api_key=OPENAI_API_KEY, base_url=OPENAI_BASE_URL)
-_async_client = AsyncOpenAI(api_key=OPENAI_API_KEY, base_url=OPENAI_BASE_URL)
+_sync_client = None
+_async_client = None
+
+
+def _get_sync_client():
+    global _sync_client
+    if _sync_client is None:
+        _sync_client = OpenAI(api_key=OPENAI_API_KEY, base_url=OPENAI_BASE_URL)
+    return _sync_client
+
+
+def _get_async_client():
+    global _async_client
+    if _async_client is None:
+        _async_client = AsyncOpenAI(api_key=OPENAI_API_KEY, base_url=OPENAI_BASE_URL)
+    return _async_client
 
 
 def _normalize_messages(messages: List[Message] | str):
@@ -56,7 +70,7 @@ async def achat(
     num_comps: int,
 ):
     messages = _normalize_messages(msg)
-    response = await _async_client.chat.completions.create(
+    response = await _get_async_client().chat.completions.create(
         model=model,
         messages=messages,
         max_tokens=max_tokens,
@@ -107,7 +121,7 @@ class GPTChat(LLM):
             num_comps = self.DEFUALT_NUM_COMPLETIONS
 
         messages = _normalize_messages(messages)
-        response = _sync_client.chat.completions.create(
+        response = _get_sync_client().chat.completions.create(
             model=self.model_name,
             messages=messages,
             max_tokens=max_tokens,
