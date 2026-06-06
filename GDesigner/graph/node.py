@@ -185,6 +185,22 @@ class Node(ABC):
 
     def _write_trace(self, input:Any, spatial_info:Dict[str,Any], temporal_info:Dict[str,Any]):
         context = self.trace_context_provider() if self.trace_context_provider is not None else {}
+        spatial_successors = [
+            {
+                "node_id": successor.id,
+                "agent_name": successor.agent_name,
+                "role": successor.role,
+            }
+            for successor in self.spatial_successors
+        ]
+        temporal_successors = [
+            {
+                "node_id": successor.id,
+                "agent_name": successor.agent_name,
+                "role": successor.role,
+            }
+            for successor in self.temporal_successors
+        ]
         write_trace({
             "event": "node_output",
             **context,
@@ -202,6 +218,7 @@ class Node(ABC):
                 }
                 for node_id, info in spatial_info.items()
             ],
+            "spatial_successors": spatial_successors,
             "temporal_predecessors": [
                 {
                     "node_id": node_id,
@@ -210,6 +227,7 @@ class Node(ABC):
                 }
                 for node_id, info in temporal_info.items()
             ],
+            "temporal_successors": temporal_successors,
         })
                
     @abstractmethod

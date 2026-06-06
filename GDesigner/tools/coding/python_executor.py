@@ -2,8 +2,11 @@
 # -*- coding: utf-8 -*-
 
 import ast
-import astunparse
 from typing import List
+try:
+    import astunparse
+except ImportError:
+    astunparse = None
 
 from GDesigner.tools.coding.executor_utils import function_with_timeout
 from GDesigner.tools.coding.executor_types import ExecuteResult, Executor
@@ -16,7 +19,9 @@ def get_call_str(assert_statement: str) -> str:
     except:
         call_str = ast_parsed.body[0].test # type: ignore
 
-    return astunparse.unparse(call_str).strip()
+    if astunparse is not None:
+        return astunparse.unparse(call_str).strip()
+    return ast.unparse(call_str).strip()
 
 def get_output(func: str, assert_statement: str, timeout: int = 5) -> str:
     try:

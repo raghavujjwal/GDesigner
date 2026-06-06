@@ -296,7 +296,13 @@ class Graph(ABC):
                   max_time: int = 600,) -> List[Any]:
         # inputs:{'task':"xxx"}
         log_probs = 0
+        base_trace_context = dict(self.trace_context)
         for round in range(num_rounds):
+            self.trace_context = {
+                **base_trace_context,
+                "round_index": round,
+                "stage": "agent_round",
+            }
             log_probs += self.construct_spatial_connection()
             log_probs += self.construct_temporal_connection(round)
             
@@ -323,11 +329,17 @@ class Graph(ABC):
             self.update_memory()
             
         self.connect_decision_node()
+        self.trace_context = {
+            **base_trace_context,
+            "round_index": "final",
+            "stage": "decision",
+        }
         self.decision_node.trace_context_provider = lambda: self.trace_context
         self.decision_node.execute(inputs)
         final_answers = self.decision_node.outputs
         if len(final_answers) == 0:
             final_answers.append("No answer of the decision node")
+        self.trace_context = base_trace_context
             
         return final_answers, log_probs
 
@@ -343,7 +355,13 @@ class Graph(ABC):
         self.spatial_logits = logits @ logits.t()
         self.spatial_logits = min_max_norm(torch.flatten(self.spatial_logits))
 
+        base_trace_context = dict(self.trace_context)
         for round in range(num_rounds):
+            self.trace_context = {
+                **base_trace_context,
+                "round_index": round,
+                "stage": "agent_round",
+            }
             log_probs += self.construct_spatial_connection()
             log_probs += self.construct_temporal_connection(round)
             
@@ -370,11 +388,17 @@ class Graph(ABC):
             self.update_memory()
             
         self.connect_decision_node()
+        self.trace_context = {
+            **base_trace_context,
+            "round_index": "final",
+            "stage": "decision",
+        }
         self.decision_node.trace_context_provider = lambda: self.trace_context
         await self.decision_node.async_execute(input)
         final_answers = self.decision_node.outputs
         if len(final_answers) == 0:
             final_answers.append("No answer of the decision node")
+        self.trace_context = base_trace_context
         return final_answers, log_probs
     
     def update_memory(self):

@@ -31,6 +31,67 @@ python experiments/run_humaneval_paper.py \
   --trace_file result/humaneval_paper_trace.jsonl
 ```
 
+For the first trace-heavy run, use a small optimization split and exactly 25
+scored eval questions:
+
+```bash
+python experiments/run_humaneval_paper.py \
+  --llm_name hf:Qwen/Qwen2.5-Coder-1.5B-Instruct \
+  --mode FullConnected \
+  --batch_size 1 \
+  --num_rounds 3 \
+  --paper_sample_times 3 \
+  --train_limit 5 \
+  --eval_limit 25 \
+  --save_graph_checkpoint /kaggle/working/gdesigner_humaneval_graph.pt \
+  --result_file /kaggle/working/humaneval_qwen_25_results.json \
+  --trace_file /kaggle/working/humaneval_qwen_25_trace.jsonl \
+  --output_zip /kaggle/working/humaneval_qwen_25_outputs.zip
+```
+
+After this finishes, run additional eval-only batches from the saved graph
+without redoing the optimization examples:
+
+```bash
+python experiments/run_humaneval_paper.py \
+  --llm_name hf:Qwen/Qwen2.5-Coder-1.5B-Instruct \
+  --mode FullConnected \
+  --batch_size 1 \
+  --num_rounds 3 \
+  --eval_only \
+  --load_graph_checkpoint /kaggle/working/gdesigner_humaneval_graph.pt \
+  --eval_start 30 \
+  --eval_limit 25 \
+  --result_file /kaggle/working/humaneval_qwen_eval_30_54_results.json \
+  --trace_file /kaggle/working/humaneval_qwen_eval_30_54_trace.jsonl \
+  --output_zip /kaggle/working/humaneval_qwen_eval_30_54_outputs.zip
+```
+
+The zip is created by the runner after it writes the final trace event. To show
+a clickable download link in Kaggle:
+
+```python
+from IPython.display import FileLink, display
+display(FileLink("/kaggle/working/humaneval_qwen_25_outputs.zip"))
+```
+
+Then export a readable agent trace report:
+
+```bash
+python experiments/export_trace_markdown.py \
+  --trace_file /kaggle/working/humaneval_qwen_25_trace.jsonl \
+  --output_file /kaggle/working/humaneval_qwen_25_trace_report.md \
+  --max_chars 6000
+```
+
+And re-check the saved result labels against the HumanEval tests:
+
+```bash
+python experiments/evaluate_humaneval_results.py \
+  --result_file /kaggle/working/humaneval_qwen_25_results.json \
+  --output_file /kaggle/working/humaneval_qwen_25_eval_audit.json
+```
+
 Required environment variables:
 
 ```bash
@@ -41,7 +102,11 @@ GDESIGNER_HF_DEVICE_MAP=auto
 GDESIGNER_HF_DTYPE=auto
 ```
 
-The trace file is JSONL. It contains `llm_call`, `node_output`, `candidate_evaluated`,
-`best_candidate_selected`, and `batch_summary` events. On Kaggle, put it under
-`/kaggle/working/...jsonl` so it appears in the notebook output files and can be
-downloaded.
+The trace file is JSONL. It contains `spatial_graph`, `llm_call`, `node_output`,
+`candidate_evaluated`, `best_candidate_selected`, and `batch_summary` events.
+`node_output` records which agents produced each output, which predecessor
+agents it received from, and which successor agents it was passed to. The result
+JSON stores HumanEval feedback plus `Marked wrong`, `Review required`, and
+`Review flag` fields for failed or suspicious evaluations. On Kaggle, put all
+outputs under `/kaggle/working` so they appear in the notebook output files and
+can be downloaded.
